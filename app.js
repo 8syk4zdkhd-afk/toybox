@@ -35,7 +35,8 @@ const LOOSE = { id: null, name: 'Loose ideas', cover: { seed: 4242, palette: 4 }
 // ===================================================================
 // 2. The app's memory
 // ===================================================================
-let projects = [];        // { id, name, cover: { seed, palette } or { photo: fileName }, createdAt }
+let projects = [];        // { id, name, cover: { seed, palette } or { photo: fileName }, createdAt, parentId? }
+                          // parentId = the folder it sits inside (none = it's on the main Projects page)
 let tracks = [];          // { id, name, projectId, file, mime, duration, peaks, pps, addedAt }
 let openProjectId = null; // which project's songs are showing
 let screenBeforePlayer = 'library';
@@ -105,6 +106,69 @@ function orderedProjects(includeLoose) {
     if (rb == null) return 1;
     return ra - rb;
   });
+}
+
+// ---------- Folders inside folders ----------
+// A project can sit inside another one (parentId). The main page shows only the top ones.
+const parentOf = (project) => (project && project.parentId ? projects.find((p) => p.id === project.parentId) || null : null);
+const foldersIn = (parentId) => orderedProjects(false).filter((p) => (parentOf(p) ? p.parentId : null) === (parentId || null));
+const topProjects = (includeLoose) => orderedProjects(includeLoose).filter((p) => !parentOf(p));
+// "Summer EP / Demos": every folder on the way down
+function pathNames(project) {
+  const names = [];
+  const seen = new Set();
+  for (let p = project; p && p.id && !seen.has(p.id); p = parentOf(p)) { seen.add(p.id); names.unshift(p.name); }
+  return names.length ? names : [project.name];
+}
+// Is "inner" inside "outer" (at any depth)?
+function isInside(innerId, outerId) {
+  const seen = new Set();
+  for (let p = projects.find((x) => x.id === innerId); p && !seen.has(p.id); p = parentOf(p)) {
+    if (p.parentId === outerId) return true;
+    seen.add(p.id);
+  }
+  return false;
+}
+// Every song in a folder and the folders inside it.
+function songsDeep(projectId) {
+  const ids = new Set([projectId, ...projects.filter((p) => isInside(p.id, projectId)).map((p) => p.id)]);
+  return tracks.filter((t) => ids.has(t.projectId || null));
+}
+// What "Play all" and Shuffle play: this folder's own songs, or if it has none, everything inside it.
+function playableIn(projectId) {
+  const own = songsIn(projectId);
+  return own.length || !projectId ? own : songsDeep(projectId);
+}
+// All projects as a tree, for pickers: [{ project, depth }], Loose ideas first.
+function projectTree(includeLoose) {
+  const out = includeLoose ? [{ project: LOOSE, depth: 0 }] : [];
+  const walk = (parentId, depth) => {
+    for (const p of foldersIn(parentId)) { out.push({ project: p, depth }); walk(p.id, depth + 1); }
+  };
+  walk(null, 0);
+  return out;
+}
+function countLabel(projectId) {
+  const songs = songsIn(projectId).length;
+  const folders = projectId ? foldersIn(projectId).length : 0;
+  const parts = [];
+  if (songs || !folders) parts.push(`${songs} ${songs === 1 ? 'song' : 'songs'}`);
+  if (folders) parts.push(`${folders} ${folders === 1 ? 'folder' : 'folders'}`);
+  return parts.join(' · ');
+}
+// Repair after syncing: a folder whose parent is gone moves to the top, and two folders
+// that ended up inside each other (moved on two phones at once) are untangled.
+function repairFolders() {
+  for (const p of projects) {
+    if (p.parentId && !projects.some((x) => x.id === p.parentId)) delete p.parentId;
+  }
+  for (const p of projects) {
+    const seen = new Set([p.id]);
+    for (let q = parentOf(p); q; q = parentOf(q)) {
+      if (seen.has(q.id)) { delete p.parentId; break; }
+      seen.add(q.id);
+    }
+  }
 }
 
 let deleted = {};   // ids of things you deleted, so your other devices delete them too
@@ -219,7 +283,13 @@ function show(name, motion) {
   renderMini();
 }
 
-$('backBtn').addEventListener('click', () => { renderLibrary(); show('library'); });
+// Back goes up one folder (or to the main page).
+function goUp() {
+  const parent = parentOf(projectOf(openProjectId));
+  if (parent) { openProjectId = parent.id; renderProject(); show('project'); }
+  else { renderLibrary(); show('library'); }
+}
+$('backBtn').addEventListener('click', goUp);
 function closePlayer() {
   const back = screenBeforePlayer === 'player' ? 'library' : screenBeforePlayer;
   if (back === 'project') renderProject(); else renderLibrary();
@@ -313,10 +383,10 @@ function toolsContext() {
   return {
     inProject,
     here,
-    songs: inProject ? songsIn(here) : tracks,
+    songs: inProject ? playableIn(here) : tracks,
     canRearrange: inProject
-      ? songsIn(here).length > 1
-      : orderedProjects(true).filter((p) => p.id || songsIn(null).length).length > 1,
+      ? songsIn(here).length > 1 || (here && foldersIn(here).length > 1)
+      : topProjects(true).filter((p) => p.id || songsIn(null).length).length > 1,
   };
 }
 
@@ -335,7 +405,7 @@ function renderTools() {
   set('record', recorder ? 'Stop' : 'Record');
   set('player', 'Player');
   set('import', 'Import');
-  set('project', 'New project');
+  set('project', c.inProject && c.here ? 'New folder' : 'New project'); // inside a project: a folder in it
   set('shuffle', 'Shuffle', c.songs.length === 0);
   set('rearrange', 'Rearrange', !c.canRearrange);
   set('share', 'Share', !trackById(nowId));
@@ -466,7 +536,10 @@ const TOOL_JOBS = {
     show('player', 'enter-up');
   },
   import() { pickSongs(toolsContext().here); },
-  project() { later(newProject); },
+  project() {
+    const c = toolsContext();
+    later(() => newProject(c.inProject ? c.here : null));
+  },
   shuffle() {
     const c = toolsContext();
     if (!c.songs.length) { toast('No songs to shuffle yet'); return; }
@@ -481,8 +554,9 @@ const TOOL_JOBS = {
   rearrange() {
     const c = toolsContext();
     if (c.inProject && songsIn(c.here).length > 1) later(() => rearrangeSongs(c.here));
+    else if (c.inProject && c.here && foldersIn(c.here).length > 1) later(() => rearrangeProjects(c.here));
     else if (c.inProject) toast('Add another song first');
-    else later(rearrangeProjects);
+    else later(() => rearrangeProjects(null));
   },
   share() {
     const track = trackById(nowId);
@@ -511,7 +585,7 @@ tools.addEventListener('click', (e) => {
 // ===================================================================
 // 5. Drawing the library and a project
 // ===================================================================
-function cardFor(project, count) {
+function cardFor(project) {
   const card = document.createElement('article');
   card.className = 'card';
   card.innerHTML = `
@@ -527,8 +601,9 @@ function cardFor(project, count) {
   const width = Math.min(window.innerWidth, 480) - 32;
   name.style.fontSize = giantSize(project.name, width, 46, 112) + 'px';
 
-  card.querySelector('.chip').textContent = `${count} ${count === 1 ? 'song' : 'songs'}`;
-  card.querySelector('.card-open').setAttribute('aria-label', `Open ${project.name}, ${count} songs`);
+  const label = countLabel(project.id);
+  card.querySelector('.chip').textContent = label;
+  card.querySelector('.card-open').setAttribute('aria-label', `Open ${project.name}, ${label}`);
   card.querySelector('.card-more').setAttribute('aria-label', `Options for ${project.name}`);
   card.classList.toggle('has-photo', Boolean(project.cover && project.cover.photo));
   coverUrl(project).then((url) => { card.querySelector('.cover-img').src = url; });
@@ -539,17 +614,44 @@ function cardFor(project, count) {
     show('project', 'enter-right');
   });
   card.querySelector('.card-more').addEventListener('click', () => projectMenu(project));
-  onLongPress(card.querySelector('.card-open'), rearrangeProjects);
+  onLongPress(card.querySelector('.card-open'), () => rearrangeProjects(null));
   return card;
+}
+
+// A smaller square tile for a folder inside a project.
+function folderTile(project) {
+  const tile = document.createElement('li');
+  tile.className = 'folder-tile';
+  tile.innerHTML = `
+    <button class="folder-open" type="button">
+      <img class="cover-img" alt="">
+      <span class="folder-name"></span>
+    </button>
+    <span class="folder-count"></span>
+    <button class="folder-more round" type="button">${ICON.more}</button>`;
+  tile.querySelector('.folder-name').textContent = project.name;
+  const label = countLabel(project.id);
+  tile.querySelector('.folder-count').textContent = label;
+  tile.querySelector('.folder-open').setAttribute('aria-label', `Open folder ${project.name}, ${label}`);
+  tile.querySelector('.folder-more').setAttribute('aria-label', `Options for ${project.name}`);
+  tile.classList.toggle('has-photo', Boolean(project.cover && project.cover.photo));
+  coverUrl(project).then((url) => { tile.querySelector('.cover-img').src = url; });
+  tile.querySelector('.folder-open').addEventListener('click', () => {
+    openProjectId = project.id;
+    renderProject();
+    show('project', 'enter-right');
+  });
+  tile.querySelector('.folder-more').addEventListener('click', () => projectMenu(project));
+  onLongPress(tile.querySelector('.folder-open'), () => rearrangeProjects(project.parentId));
+  return tile;
 }
 
 function renderLibrary() {
   const cards = $('cards');
   cards.innerHTML = '';
-  for (const project of orderedProjects(true)) {
-    const count = songsIn(project.id).length;
-    if (!project.id && count === 0) continue; // Loose ideas only shows when it has songs
-    cards.append(cardFor(project, count));
+  for (const project of topProjects(true)) {
+    if (!project.id && songsIn(null).length === 0) continue; // Loose ideas only shows when it has songs
+    cards.append(cardFor(project));
   }
 
   $('welcome').hidden = tracks.length > 0 || projects.length > 0;
@@ -565,9 +667,20 @@ function renderProject() {
   $('projectHero').classList.toggle('has-photo', Boolean(project.cover && project.cover.photo));
   coverUrl(project).then((url) => { $('heroImg').src = url; });
 
-  $('projectCount').textContent = `${list.length} ${list.length === 1 ? 'song' : 'songs'}`;
-  $('projectPlay').hidden = list.length === 0;
-  $('projectEmpty').hidden = list.length > 0;
+  const folders = openProjectId ? foldersIn(openProjectId) : [];
+  $('projectCount').textContent = countLabel(openProjectId);
+  $('projectPlay').hidden = playableIn(openProjectId).length === 0;
+  $('projectEmpty').hidden = list.length > 0 || folders.length > 0;
+  const parent = parentOf(project);
+  $('backLabel').textContent = parent ? parent.name : 'Projects';
+  $('backBtn').setAttribute('aria-label', `Back to ${parent ? parent.name : 'projects'}`);
+
+  const grid = $('folderList');
+  grid.innerHTML = '';
+  grid.hidden = folders.length === 0;
+  $('foldersHead').hidden = folders.length === 0;
+  for (const f of folders) grid.append(folderTile(f));
+  $('songsHead').hidden = !(folders.length && list.length);
 
   const ol = $('songList');
   ol.innerHTML = '';
@@ -741,15 +854,17 @@ $('welcomeImport').addEventListener('click', () => pickSongs(null));
 $('welcomeRecord').addEventListener('click', () => { renderRecordTarget(); show('record'); });
 $('projectImport').addEventListener('click', () => pickSongs(openProjectId));
 $('projectPlay').addEventListener('click', () => {
-  const list = songsIn(openProjectId);
+  const list = playableIn(openProjectId);
   if (list.length) playTrack(list[0].id, list.map((t) => t.id));
 });
 
 // ===================================================================
 // 7. Projects
 // ===================================================================
-async function newProject() {
-  const name = (prompt('Name your new project', '') || '').trim();
+// parentId: make it a folder inside that project (leave it out for a new top project).
+async function newProject(parentId) {
+  const inside = parentId ? projectOf(parentId) : null;
+  const name = (prompt(inside ? `Name the new folder inside ${inside.name}` : 'Name your new project', '') || '').trim();
   if (!name) return;
   const project = {
     id: makeId(),
@@ -757,6 +872,7 @@ async function newProject() {
     cover: { seed: Covers.randomSeed(), palette: projects.length % Covers.count },
     createdAt: Date.now(),
   };
+  if (inside && inside.id) project.parentId = inside.id;
   projects.push(project);
   await save();
   openProjectId = project.id;
@@ -767,15 +883,47 @@ async function newProject() {
 function projectMenu(project) {
   const actions = [
     { label: 'Import songs', run: () => pickSongs(project.id) },
+  ];
+  if (project.id) actions.push({ label: 'New folder inside', run: () => newProject(project.id) });
+  if (songsIn(project.id).length > 1) actions.push({ label: 'Rearrange songs', run: () => rearrangeSongs(project.id) });
+  if (project.id && foldersIn(project.id).length > 1) actions.push({ label: 'Rearrange folders', run: () => rearrangeProjects(project.id) });
+  actions.push(
     { label: 'Rename', run: () => renameProject(project) },
     { label: 'Use a photo as cover', run: () => pickCover(project) },
     { label: 'New painted cover', run: () => newPaintedCover(project) },
-    { label: 'Rearrange projects', run: rearrangeProjects },
-  ];
-  if (songsIn(project.id).length > 1) actions.splice(1, 0, { label: 'Rearrange songs', run: () => rearrangeSongs(project.id) });
+  );
+  if (project.id) actions.push({ label: 'Move to…', run: () => moveProjectMenu(project) });
+  const siblings = project.id && parentOf(project) ? 'folders' : 'projects';
+  actions.push({ label: `Rearrange ${siblings}`, run: () => rearrangeProjects(project.id ? (parentOf(project) ? project.parentId : null) : null) });
   // "Loose ideas" can be renamed and get a new cover, but can't be deleted.
-  if (project.id) actions.push({ label: 'Delete project', danger: true, run: () => deleteProject(project) });
-  openSheet(project.name, actions);
+  if (project.id) actions.push({ label: parentOf(project) ? 'Delete folder' : 'Delete project', danger: true, run: () => deleteProject(project) });
+  openSheet(pathNames(project).join(' / '), actions);
+}
+
+// Move a project into another one (or back out to the main page).
+function moveProjectMenu(project) {
+  const choices = [{
+    label: 'Projects (main page)',
+    checked: !parentOf(project),
+    run: () => moveProject(project, null),
+  }];
+  for (const { project: p, depth } of projectTree(false)) {
+    if (p.id === project.id || isInside(p.id, project.id)) continue; // not into itself
+    choices.push({
+      label: `${'\u2003'.repeat(depth)}${p.name}`,
+      checked: project.parentId === p.id,
+      run: () => moveProject(project, p.id),
+    });
+  }
+  openSheet(`Move ${project.name} into`, choices);
+}
+async function moveProject(project, parentId) {
+  if ((project.parentId || null) === parentId) return;
+  if (parentId && (parentId === project.id || isInside(parentId, project.id))) return;
+  if (parentId) project.parentId = parentId; else delete project.parentId;
+  await save();
+  refreshLists();
+  toast(parentId ? `Moved into ${projectOf(parentId).name}` : 'Moved to the main page');
 }
 $('projectMore').addEventListener('click', () => projectMenu(projectOf(openProjectId)));
 
@@ -867,17 +1015,23 @@ function nowPlayingProjectId() {
   return track ? (track.projectId || null) : undefined;
 }
 
+// Deleting never loses songs: they (and any folders inside) move up one level.
 async function deleteProject(project) {
-  if (!confirm(`Delete "${project.name}"? Its songs move to ${LOOSE.name}.`)) return;
-  for (const t of tracks) if (t.projectId === project.id) t.projectId = null;
+  const parent = parentOf(project);
+  const hasFolders = foldersIn(project.id).length > 0;
+  const where = parent ? parent.name : LOOSE.name;
+  const what = hasFolders ? 'songs and folders' : 'songs';
+  const extra = hasFolders && !parent ? ` (its folders move to the main page)` : '';
+  if (!confirm(`Delete "${project.name}"? Its ${what} move to ${where}${extra}.`)) return;
+  for (const t of tracks) if (t.projectId === project.id) { t.projectId = parent ? parent.id : null; delete t.pos; }
+  for (const f of projects) if (f.parentId === project.id) { if (parent) f.parentId = parent.id; else delete f.parentId; }
   if (project.cover && project.cover.photo) await forgetFile(project.cover.photo);
   deleted[project.id] = Date.now();
   projects = projects.filter((p) => p.id !== project.id);
-  if (recordTargetId === project.id) recordTargetId = null;
+  if (recordTargetId === project.id) recordTargetId = parent ? parent.id : null;
   await save();
-  openProjectId = null;
-  renderLibrary();
-  show('library');
+  if (parent) { openProjectId = parent.id; renderProject(); show('project'); }
+  else { openProjectId = null; renderLibrary(); show('library'); }
   toast(`Deleted ${project.name}`);
 }
 
@@ -895,8 +1049,8 @@ function songMenu(track) {
 }
 
 function moveMenu(track) {
-  openSheet('Move to', orderedProjects(true).map((p) => ({
-    label: p.name,
+  openSheet('Move to', projectTree(true).map(({ project: p, depth }) => ({
+    label: `${'\u2003'.repeat(depth)}${p.name}`,
     checked: (track.projectId || null) === p.id,
     run: async () => {
       track.projectId = p.id;
@@ -2016,9 +2170,8 @@ function renderRecordTarget() {
   $('recordTarget').setAttribute('aria-label', `Recording into ${projectOf(recordTargetId).name}. Change`);
 }
 $('recordTarget').addEventListener('click', () => {
-  const choices = orderedProjects(true);
-  openSheet('Save new ideas into', choices.map((p) => ({
-    label: p.name,
+  openSheet('Save new ideas into', projectTree(true).map(({ project: p, depth }) => ({
+    label: `${'\u2003'.repeat(depth)}${p.name}`,
     checked: recordTargetId === p.id,
     run: () => { recordTargetId = p.id; renderRecordTarget(); },
   })));
@@ -2158,18 +2311,21 @@ function openRearrange(title, items, onDone) {
   if (usingKeyboard) panel.querySelector('.rearrange-done').focus({ preventScroll: true });
 }
 
-function rearrangeProjects() {
-  const list = orderedProjects(true).filter((p) => p.id || songsIn(null).length);
-  if (list.length < 2) { toast('Make another project first'); return; }
-  openRearrange('Rearrange projects', list.map((p) => {
-    const n = songsIn(p.id).length;
-    return { key: keyOf(p), name: p.name, sub: `${n} ${n === 1 ? 'song' : 'songs'}`, thumb: coverUrl(p) };
-  }), async (keys) => {
-    // Keep Loose ideas' place even when it's hidden (empty).
-    projectOrder = keys.includes('loose') ? keys : ['loose', ...keys];
+// Rearrange the projects on the main page (parentId null) or the folders inside one project.
+function rearrangeProjects(parentId) {
+  const top = !parentId;
+  const list = top ? topProjects(true).filter((p) => p.id || songsIn(null).length) : foldersIn(parentId);
+  if (list.length < 2) { toast(top ? 'Make another project first' : 'Add another folder first'); return; }
+  openRearrange(top ? 'Rearrange projects' : `Rearrange folders in ${projectOf(parentId).name}`, list.map((p) => (
+    { key: keyOf(p), name: p.name, sub: countLabel(p.id), thumb: coverUrl(p) }
+  )), async (keys) => {
+    // This level's new order first, everything else keeps its place after it.
+    const rest = projectOrder.filter((k) => !keys.includes(k));
+    if (top && !keys.includes('loose') && !rest.includes('loose')) rest.unshift('loose'); // Loose ideas keeps its spot even when hidden
+    projectOrder = [...keys, ...rest];
     await save();
-    renderLibrary();
-    toast('Projects rearranged');
+    refreshLists();
+    toast(top ? 'Projects rearranged' : 'Folders rearranged');
   });
 }
 
@@ -2359,6 +2515,7 @@ async function sync() {
     applySettings(merged.settings);
     const projectIds = new Set(projects.map((p) => p.id));
     for (const t of tracks) if (t.projectId && !projectIds.has(t.projectId)) t.projectId = null;
+    repairFolders();
     await Store.saveLibrary(projects, tracks, settingsSnapshot());
     refreshLists();
     renderRecordTarget();
@@ -2577,31 +2734,41 @@ function glide(el, transform, ms, done) {
   if (ms) setTimeout(end, ms); else end();
 }
 
-// ---------- Project page: swipe right to go back ----------
+// ---------- Project page: swipe right to go back (up one folder) ----------
+let swipeNested = false; // inside a folder: going back shows the folder it sits in
 onSwipe(screens.project, {
   ignore: (t) => Boolean(t.closest('.ra-handle')),
   pick: (dx, dy) => (dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.2 ? 'back' : null),
   start() {
-    screens.library.hidden = false; // peek at your projects underneath
-    screens.library.classList.add('under');
+    swipeNested = Boolean(parentOf(projectOf(openProjectId)));
+    if (!swipeNested) {
+      screens.library.hidden = false; // peek at your projects underneath
+      screens.library.classList.add('under');
+    }
   },
   move(axis, dx) {
     const w = app.clientWidth;
     const x = Math.max(0, dx);
     screens.project.style.transition = 'none';
     screens.project.style.transform = `translateX(${x}px)`;
-    screens.library.style.transform = `translateX(${(-0.25 * (w - x)).toFixed(1)}px)`;
+    if (!swipeNested) screens.library.style.transform = `translateX(${(-0.25 * (w - x)).toFixed(1)}px)`;
   },
   end(axis, dx, dy, vx) {
     const w = app.clientWidth;
     const go = dx > w * 0.35 || (vx > 0.45 && dx > 30);
-    glide(screens.library, go ? 'translateX(0)' : `translateX(${-0.25 * w}px)`, 240);
+    if (!swipeNested) glide(screens.library, go ? 'translateX(0)' : `translateX(${-0.25 * w}px)`, 240);
     glide(screens.project, go ? `translateX(${w}px)` : 'translateX(0)', 240, () => {
       screens.project.style.transform = '';
       screens.library.style.transform = '';
       screens.library.classList.remove('under');
-      if (go) { renderLibrary(); show('library'); tick(); }
-      else screens.library.hidden = true;
+      if (!go) { if (!swipeNested) screens.library.hidden = true; return; }
+      tick();
+      if (!swipeNested) { renderLibrary(); show('library'); return; }
+      goUp(); // the folder this one sits in slides in from the left
+      screens.project.style.transition = 'none';
+      screens.project.style.transform = `translateX(${-0.3 * w}px)`;
+      void screens.project.offsetWidth;
+      glide(screens.project, 'translateX(0)', 220, () => { screens.project.style.transform = ''; });
     });
   },
 });

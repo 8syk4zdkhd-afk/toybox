@@ -71,8 +71,9 @@
   <!-- ================= PROJECT: one project's songs ================= -->
   <section id="projectScreen" class="screen paper push" aria-label="Project" hidden>
     <header class="topbar">
-      <button id="backBtn" class="icon-btn" type="button" aria-label="Back to projects">
+      <button id="backBtn" class="back-btn" type="button" aria-label="Back to projects">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 6.4L14 5l-7 7 7 7 1.4-1.4L9.8 12z"/></svg>
+        <span id="backLabel">Projects</span>
       </button>
       <button id="projectMore" class="icon-btn" type="button" aria-label="Project options">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg>
@@ -92,8 +93,12 @@
           <button id="projectPlay" class="pill ink small" type="button">Play all</button>
         </div>
       </div>
+      <!-- Folders inside this project -->
+      <p id="foldersHead" class="section-label" hidden>Folders</p>
+      <ul id="folderList" class="folders" hidden></ul>
+      <p id="songsHead" class="section-label" hidden>Songs</p>
       <ol id="songList" class="songs"></ol>
-      <p id="projectEmpty" class="empty-note" hidden>No songs yet. Tap Add songs, or record an idea into this project.</p>
+      <p id="projectEmpty" class="empty-note" hidden>No songs yet. Tap Add songs, record an idea into this project, or add a folder from the ••• menu.</p>
     </div>
   </section>
 
