@@ -41,7 +41,13 @@ let tracks = [];          // { id, name, projectId, file, mime, duration, peaks,
 let openProjectId = null; // which project's songs are showing
 let screenBeforePlayer = 'library';
 
-let queue = [];           // ids of the songs in the list you started playing from
+let queue = [];           // ids of the songs in the list you started playing from, in play order
+let listOrder = [];       // the same list in its own order (for when shuffle is turned off)
+// Repeat: 'off' (stop at the end), 'all' (go round the list again), 'one' (this song over and over).
+// Shuffle: play the list in a mixed-up order. Both are remembered on this phone.
+const remembered = (key, fallback) => { try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; } };
+let repeatMode = ['off', 'all', 'one'].includes(remembered('toybox-repeat', 'off')) ? remembered('toybox-repeat', 'off') : 'off';
+let shuffleOn = remembered('toybox-shuffle', '0') === '1';
 let nowId = null;         // the song in the player
 let speed = 1;
 let tapeMode = false;
@@ -544,11 +550,8 @@ const TOOL_JOBS = {
     const c = toolsContext();
     if (!c.songs.length) { toast('No songs to shuffle yet'); return; }
     const ids = c.songs.map((t) => t.id);
-    for (let i = ids.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-    }
-    playTrack(ids[0], ids);
+    setShuffle(true);
+    playTrack(ids[Math.floor(Math.random() * ids.length)], ids);
     toast(c.inProject ? `Shuffling ${projectOf(c.here).name}` : 'Shuffling all your songs');
   },
   rearrange() {
@@ -1384,6 +1387,7 @@ async function deleteTrack(track) {
   if (!confirm(`Delete "${track.name}"? This can’t be undone.`)) return;
   if (track.id === nowId) stopPlayer();
   queue = queue.filter((id) => id !== track.id);
+  listOrder = listOrder.filter((id) => id !== track.id);
   tracks = tracks.filter((t) => t.id !== track.id);
   deleted[track.id] = Date.now();
   await forgetFile(track.file);
@@ -1405,7 +1409,10 @@ function setSongPos(t) { audio.currentTime = Math.max(0, t / source.rate); }
 async function playTrack(id, list) {
   const track = trackById(id);
   if (!track) return;
-  if (list) queue = list;
+  if (list) {
+    listOrder = list.slice();
+    queue = shuffleOn ? mixedUp(list, id) : list.slice();
+  }
   nowId = id;
   const url = await fileUrlAnywhere(track.file, true);
   if (!url) { toast('That song’s file is missing'); return; }
@@ -1432,11 +1439,55 @@ function togglePlay() {
   else audio.pause();
 }
 
-function skip(step) {
+// A list in a random order, starting with the song you picked.
+function mixedUp(list, first) {
+  const rest = list.filter((id) => id !== first);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return list.includes(first) ? [first, ...rest] : rest;
+}
+
+// The song before (-1) or after (+1) this one. With Repeat on, the list goes round.
+function neighbour(step) {
   const here = queue.indexOf(nowId);
-  const next = queue[here + step];
+  if (here < 0 || !queue.length) return null;
+  let i = here + step;
+  if (i < 0 || i >= queue.length) {
+    if (repeatMode !== 'all') return null;
+    i = (i + queue.length) % queue.length;
+  }
+  return queue[i];
+}
+
+function skip(step) {
+  const next = neighbour(step);
+  if (next && next === nowId) { setSongPos(0); audio.play().catch(() => {}); return; } // a one-song list going round
   if (next) playTrack(next);
   else if (step > 0) { audio.pause(); setSongPos(0); }
+}
+
+function setRepeat(mode) {
+  repeatMode = mode;
+  audio.loop = mode === 'one'; // the song itself starts again when it ends
+  try { localStorage.setItem('toybox-repeat', mode); } catch (e) { /* fine */ }
+  renderModes();
+}
+function setShuffle(on) {
+  shuffleOn = on;
+  try { localStorage.setItem('toybox-shuffle', on ? '1' : '0'); } catch (e) { /* fine */ }
+  if (listOrder.length) queue = on ? mixedUp(listOrder, nowId) : listOrder.slice();
+  renderModes();
+}
+function renderModes() {
+  const r = $('repeatBtn');
+  r.dataset.mode = repeatMode;
+  r.setAttribute('aria-label', { off: 'Repeat: off', all: 'Repeat: the whole list', one: 'Repeat: this song' }[repeatMode]);
+  r.setAttribute('aria-pressed', String(repeatMode !== 'off'));
+  const sh = $('shuffleBtn');
+  sh.setAttribute('aria-pressed', String(shuffleOn));
+  sh.setAttribute('aria-label', shuffleOn ? 'Shuffle: on' : 'Shuffle: off');
 }
 
 function previous() {
@@ -1674,6 +1725,17 @@ document.addEventListener('visibilitychange', () => {
 $('playBtn').addEventListener('click', togglePlay);
 $('prevBtn').addEventListener('click', previous);
 $('nextBtn').addEventListener('click', () => skip(1));
+$('repeatBtn').addEventListener('click', () => {
+  const next = { off: 'all', all: 'one', one: 'off' }[repeatMode];
+  setRepeat(next);
+  tick();
+  toast({ off: 'Repeat off', all: 'Repeating the whole list', one: 'Repeating this song' }[next]);
+});
+$('shuffleBtn').addEventListener('click', () => {
+  setShuffle(!shuffleOn);
+  tick();
+  toast(shuffleOn ? 'Shuffle on' : 'Shuffle off');
+});
 $('tapeBtn').addEventListener('click', () => {
   tapeMode = !tapeMode;
   $('tapeBtn').setAttribute('aria-pressed', String(tapeMode));
@@ -2339,7 +2401,10 @@ function rearrangeSongs(projectId) {
     await save();
     refreshLists();
     const playing = trackById(nowId);
-    if (playing && (playing.projectId || null) === projectId) queue = songsIn(projectId).map((x) => x.id);
+    if (playing && (playing.projectId || null) === projectId) {
+      listOrder = songsIn(projectId).map((x) => x.id);
+      queue = shuffleOn ? mixedUp(listOrder, nowId) : listOrder.slice();
+    }
     toast('Songs rearranged');
   });
 }
@@ -2794,7 +2859,7 @@ onSwipe(screens.player, {
       screens.player.style.transition = 'none';
       screens.player.style.transform = `translateY(${Math.max(0, dy)}px)`;
     } else {
-      const atEnd = (dx < 0 && !queue[queue.indexOf(nowId) + 1]) || (dx > 0 && !queue[queue.indexOf(nowId) - 1]);
+      const atEnd = !neighbour(dx < 0 ? 1 : -1);
       const x = atEnd ? dx * 0.25 : dx * 0.85; // resist when there's no song that way
       playerFace().forEach((el) => {
         el.style.transition = 'none';
@@ -2817,7 +2882,7 @@ onSwipe(screens.player, {
       return;
     }
     const step = dx < 0 ? 1 : -1;
-    const target = queue[queue.indexOf(nowId) + step];
+    const target = neighbour(step);
     const go = Boolean(target) && (Math.abs(dx) > w * 0.28 || (Math.abs(vx) > 0.45 && Math.abs(dx) > 30));
     const face = playerFace();
     if (!go) {
@@ -2857,6 +2922,8 @@ async function start() {
   renderLibrary();
   renderRecordTarget();
   applySpeed();
+  setRepeat(repeatMode); // remembered from last time
+  renderModes();
   renderPlayer();
   show('library');
   const splash = plugin('SplashScreen');
