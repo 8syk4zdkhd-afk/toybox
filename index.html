@@ -4,6 +4,9 @@
   The skeleton: every screen of the app lives in this one page.
   Screens: Library (your projects), Project (its songs), Record, Player.
   Only one shows at a time; app.js switches between them.
+  On a computer-sized window (1024 px and wider) ToyBox adds a sidebar with your
+  projects and a player bar along the bottom. Pieces marked "desk-only" only show
+  there; pieces marked "phone-only" only show on a phone.
 -->
 <html lang="en">
 <head>
@@ -39,9 +42,43 @@
 <body>
 <div id="app" class="app" data-screen="library">
 
+  <!-- ================= COMPUTER: the sidebar with your projects ================= -->
+  <nav id="side" class="side desk-only" aria-label="Your projects">
+    <button id="sideBrand" class="side-brand" type="button" aria-label="ToyBox: all projects">ToyBox</button>
+    <button id="sideRecord" class="side-record" type="button" aria-keyshortcuts="R">
+      <span class="rec-dot"></span><span id="sideRecordText">Record idea</span><kbd>R</kbd>
+    </button>
+    <label class="side-search">
+      <svg class="stroke" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.2"/><path d="M20 20l-4.4-4.4"/></svg>
+      <input id="searchInput" type="search" placeholder="Search songs" aria-label="Search songs and projects" aria-keyshortcuts="Meta+F" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="side-scroll">
+      <button id="sideAll" class="side-label" type="button">Projects</button>
+      <ul id="sideTree" class="side-tree"></ul>
+      <button id="sideNew" class="side-new" type="button">
+        <svg class="stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New project
+      </button>
+    </div>
+    <!-- Shown in Safari or Chrome on a computer: how to keep ToyBox in the Dock. -->
+    <div id="deskTip" class="install-tip desk-tip" hidden>
+      <p class="install-title">Keep ToyBox in your Dock</p>
+      <p id="deskTipText" class="install-text"></p>
+      <button id="deskTipDone" class="pill outline small" type="button">Got it</button>
+    </div>
+    <div class="side-foot">
+      <button id="sideAccount" class="side-account" type="button" hidden>
+        <span class="side-avatar"><svg class="stroke" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c.4-3.6 3.3-6 7-6s6.6 2.4 7 6"/></svg></span>
+        <span class="side-acct-text"><span id="sideAcctName" class="side-acct-name">Account</span><span id="sideAcctSub" class="side-acct-sub">Sign in to sync</span></span>
+      </button>
+      <button id="sideTheme" class="side-theme" type="button" aria-label="Light or dark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="fill" d="M12 4a8 8 0 0 1 0 16z"/></svg>
+      </button>
+    </div>
+  </nav>
+
   <!-- ================= LIBRARY: your projects as big picture cards ================= -->
   <section id="libraryScreen" class="screen paper" aria-label="Projects">
-    <header class="topbar">
+    <header class="topbar phone-only">
       <h1 class="brand">ToyBox</h1>
       <div class="top-actions">
         <button id="accountBtn" class="round soft" type="button" aria-label="Your account" hidden>
@@ -50,6 +87,17 @@
       </div>
     </header>
     <div id="libraryScroll" class="scroll">
+      <header class="desk-head desk-only">
+        <div class="desk-head-text">
+          <p class="desk-kicker">Library</p>
+          <h1 class="desk-title">All projects</h1>
+          <p id="libCount" class="desk-count"></p>
+          <div class="desk-actions">
+            <button id="libNew" class="pill ink" type="button"><svg class="stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New project</button>
+            <button id="libImport" class="pill outline" type="button"><svg class="stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4 14.5V20h16v-5.5"/></svg>Import songs</button>
+          </div>
+        </div>
+      </header>
       <!-- Shown only in Safari (not the installed app): how to put ToyBox on the home screen. -->
       <div id="installTip" class="install-tip" hidden>
         <p class="install-title">Put ToyBox on your home screen</p>
@@ -70,7 +118,7 @@
 
   <!-- ================= PROJECT: one project's songs ================= -->
   <section id="projectScreen" class="screen paper push" aria-label="Project" hidden>
-    <header class="topbar">
+    <header class="topbar phone-only">
       <button id="backBtn" class="back-btn" type="button" aria-label="Back to projects">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 6.4L14 5l-7 7 7 7 1.4-1.4L9.8 12z"/></svg>
         <span id="backLabel">Projects</span>
@@ -80,13 +128,33 @@
       </button>
     </header>
     <div id="projectScroll" class="scroll">
+      <!-- On a computer: cover on the left, the giant name and buttons beside it. -->
+      <header class="desk-head desk-only">
+        <button id="deskCover" class="desk-cover" type="button" aria-label="Change name or cover"><img id="deskCoverImg" alt=""></button>
+        <div class="desk-head-text">
+          <p id="deskKicker" class="desk-kicker">Project</p>
+          <button id="deskUp" class="desk-up" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 6.4L14 5l-7 7 7 7 1.4-1.4L9.8 12z"/></svg><span id="deskUpText"></span>
+          </button>
+          <h1 id="deskName" class="desk-title"></h1>
+          <p id="deskCount" class="desk-count"></p>
+          <div class="desk-actions">
+            <button id="deskPlay" class="pill ink" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Play all</button>
+            <button id="deskShuffle" class="pill outline" type="button"><svg class="stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7h3.2c1.6 0 2.6.6 3.5 2l3.6 6c.9 1.4 1.9 2 3.5 2h3.2M3.5 17h3.2c1.6 0 2.6-.6 3.5-2M13.8 9c.9-1.4 1.9-2 3.5-2h3.2M18 4.5L20.5 7 18 9.5M18 14.5l2.5 2.5-2.5 2.5"/></svg>Shuffle</button>
+            <button id="deskAdd" class="pill outline" type="button"><svg class="stroke" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add songs</button>
+            <button id="deskMore" class="pill outline square" type="button" aria-label="Project options">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
       <!-- The big square cover. Tap it to change the name or the cover art. -->
-      <button id="projectHero" class="hero" type="button" aria-label="Edit name and cover">
+      <button id="projectHero" class="hero phone-only" type="button" aria-label="Edit name and cover">
         <img id="heroImg" class="cover-img" alt="">
         <span id="heroName" class="giant"></span>
         <span class="hero-edit">Edit</span>
       </button>
-      <div class="project-bar">
+      <div class="project-bar phone-only">
         <p id="projectCount" class="muted"></p>
         <div class="project-actions">
           <button id="projectImport" class="pill outline small" type="button">Add songs</button>
@@ -97,8 +165,32 @@
       <p id="foldersHead" class="section-label" hidden>Folders</p>
       <ul id="folderList" class="folders" hidden></ul>
       <p id="songsHead" class="section-label" hidden>Songs</p>
+      <div id="songsTableHead" class="songs-head desk-only" aria-hidden="true" hidden>
+        <span>#</span><span>Title</span><span>Version</span><span>BPM</span><span>Key</span><span>Length</span><span>Added</span><span></span>
+      </div>
       <ol id="songList" class="songs"></ol>
       <p id="projectEmpty" class="empty-note" hidden>No songs yet. Tap Add songs, record an idea into this project, or add a folder from the ••• menu.</p>
+    </div>
+  </section>
+
+  <!-- ================= SEARCH (computer): songs and projects that match ================= -->
+  <section id="searchScreen" class="screen paper desk-only" aria-label="Search results" hidden>
+    <div id="searchScroll" class="scroll">
+      <header class="desk-head">
+        <div class="desk-head-text">
+          <p class="desk-kicker">Search</p>
+          <h1 id="searchTitle" class="desk-title"></h1>
+          <p id="searchCount" class="desk-count"></p>
+        </div>
+      </header>
+      <p id="searchProjectsHead" class="section-label">Projects</p>
+      <ul id="searchProjects" class="folders"></ul>
+      <p id="searchSongsHead" class="section-label">Songs</p>
+      <div id="searchTableHead" class="songs-head" aria-hidden="true">
+        <span>#</span><span>Title</span><span>Version</span><span>BPM</span><span>Key</span><span>Length</span><span>Project</span><span></span>
+      </div>
+      <ol id="searchSongs" class="songs"></ol>
+      <p id="searchEmpty" class="empty-note">Nothing matches. Try part of a song or project name, or a key like F minor.</p>
     </div>
   </section>
 
@@ -216,6 +308,49 @@
       </div>
     </div>
   </section>
+
+  <!-- ================= COMPUTER: the player bar along the bottom ================= -->
+  <footer id="pbar" class="pbar desk-only is-empty" aria-label="Now playing">
+    <button id="barOpen" class="pbar-now" type="button" aria-label="Open the player">
+      <img id="barArt" class="pbar-art" alt="">
+      <span class="pbar-text"><span id="barTitle" class="pbar-title">Nothing playing</span><span id="barSub" class="pbar-sub">Pick a song</span></span>
+    </button>
+    <div class="pbar-mid">
+      <div class="pbar-transport">
+        <button id="barShuffle" class="mode-btn" type="button" aria-label="Shuffle: off" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7h3.2c1.6 0 2.6.6 3.5 2l3.6 6c.9 1.4 1.9 2 3.5 2h3.2M3.5 17h3.2c1.6 0 2.6-.6 3.5-2M13.8 9c.9-1.4 1.9-2 3.5-2h3.2M18 4.5L20.5 7 18 9.5M18 14.5l2.5 2.5-2.5 2.5"/></svg>
+        </button>
+        <button id="barPrev" class="skip-btn" type="button" aria-label="Previous song">
+          <svg viewBox="0 0 32 24" aria-hidden="true"><path d="M15 4.5v15L3 12zM29 4.5v15L17 12z"/></svg>
+        </button>
+        <button id="barPlay" class="play-btn" type="button" aria-label="Play" aria-keyshortcuts="Space"></button>
+        <button id="barNext" class="skip-btn" type="button" aria-label="Next song">
+          <svg viewBox="0 0 32 24" aria-hidden="true"><path d="M3 4.5v15L15 12zM17 4.5v15L29 12z"/></svg>
+        </button>
+        <button id="barRepeat" class="mode-btn" type="button" aria-label="Repeat: off" aria-pressed="false" data-mode="off">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11V9.5A2.5 2.5 0 0 1 6.5 7H19M16.5 4.5L19 7l-2.5 2.5M20 13v1.5a2.5 2.5 0 0 1-2.5 2.5H5M7.5 19.5L5 17l2.5-2.5"/></svg>
+          <span class="mode-one" aria-hidden="true">1</span>
+        </button>
+      </div>
+      <div class="pbar-progress">
+        <span id="barNow" class="time">00:00</span>
+        <div id="barSeek" class="seek pbar-seek" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="seek-track"><div id="barFill" class="seek-fill"></div></div>
+          <div id="barMarks" class="seek-marks" aria-hidden="true"></div>
+        </div>
+        <span id="barTotal" class="time">00:00</span>
+      </div>
+    </div>
+    <div class="pbar-facts">
+      <button id="barVersion" class="pbar-pill" type="button">Version</button>
+      <button id="barBpm" class="pbar-pill" type="button">BPM</button>
+      <button id="barKey" class="pbar-pill" type="button">Key</button>
+      <button id="barSpeed" class="pbar-pill outline" type="button" aria-label="Speed and scrub: 1.00×">1.00×</button>
+    </div>
+  </footer>
+
+  <!-- Drag audio files onto the window to add them (computer). -->
+  <div id="dropZone" class="drop-zone" hidden><p id="dropText" class="drop-text">Drop to add songs</p></div>
 
   <!-- ================= The dock: mini player and the + ================= -->
   <!-- Tap anywhere outside the tools to put them away (invisible). -->

@@ -8,7 +8,8 @@
       (4b. the dock and the + tools)
    5. Drawing the library      12. Recording
    6. Bringing in songs        13. Start
-   7. Projects
+   7. Projects                 14. On a computer (sidebar,
+                                   player bar, search, keys)
 */
 
 // ===================================================================
@@ -22,6 +23,7 @@ const screens = {
   project: $('projectScreen'),
   record: $('recordScreen'),
   player: $('playerScreen'),
+  search: $('searchScreen'),   // computer only
 };
 
 const ICON = {
@@ -60,6 +62,10 @@ let recordTargetId = null; // which project new recordings go into (null = Loose
 const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const cap = window.Capacitor;
 const plugin = (name) => (cap && cap.Plugins && cap.Plugins[name]) || null;
+
+// A computer-sized window? From 1024 px wide, ToyBox shows a sidebar and a player bar (see 14).
+const wideWindow = window.matchMedia ? matchMedia('(min-width: 1024px)') : null;
+const desktop = () => Boolean(wideWindow && wideWindow.matches);
 
 function formatTime(seconds) {
   if (seconds == null || !isFinite(seconds) || seconds < 0) seconds = 0;
@@ -287,6 +293,7 @@ function show(name, motion) {
   if (name === 'player') drawProgress();
   if (name === 'record') { sizeWave(); drawWave(); }
   renderMini();
+  renderSide(); // on a computer, light up where you are in the sidebar
 }
 
 // Back goes up one folder (or to the main page).
@@ -298,7 +305,9 @@ function goUp() {
 $('backBtn').addEventListener('click', goUp);
 function closePlayer() {
   const back = screenBeforePlayer === 'player' ? 'library' : screenBeforePlayer;
-  if (back === 'project') renderProject(); else renderLibrary();
+  if (back === 'project') renderProject();
+  else if (back === 'search') renderSearch();
+  else renderLibrary();
   show(back);
 }
 $('closePlayer').addEventListener('click', closePlayer);
@@ -601,7 +610,7 @@ function cardFor(project) {
 
   const name = card.querySelector('.giant');
   name.textContent = project.name;
-  const width = Math.min(window.innerWidth, 480) - 32;
+  const width = desktop() ? 330 : Math.min(window.innerWidth, 480) - 32; // cards are about 330 px wide on a computer
   name.style.fontSize = giantSize(project.name, width, 46, 112) + 'px';
 
   const label = countLabel(project.id);
@@ -611,12 +620,9 @@ function cardFor(project) {
   card.classList.toggle('has-photo', Boolean(project.cover && project.cover.photo));
   coverUrl(project).then((url) => { card.querySelector('.cover-img').src = url; });
 
-  card.querySelector('.card-open').addEventListener('click', () => {
-    openProjectId = project.id;
-    renderProject();
-    show('project', 'enter-right');
-  });
+  card.querySelector('.card-open').addEventListener('click', () => openProjectPage(project.id, 'enter-right'));
   card.querySelector('.card-more').addEventListener('click', () => projectMenu(project));
+  card.addEventListener('contextmenu', (e) => { if (!desktop()) return; e.preventDefault(); projectMenu(project); });
   onLongPress(card.querySelector('.card-open'), () => rearrangeProjects(null));
   return card;
 }
@@ -639,12 +645,9 @@ function folderTile(project) {
   tile.querySelector('.folder-more').setAttribute('aria-label', `Options for ${project.name}`);
   tile.classList.toggle('has-photo', Boolean(project.cover && project.cover.photo));
   coverUrl(project).then((url) => { tile.querySelector('.cover-img').src = url; });
-  tile.querySelector('.folder-open').addEventListener('click', () => {
-    openProjectId = project.id;
-    renderProject();
-    show('project', 'enter-right');
-  });
+  tile.querySelector('.folder-open').addEventListener('click', () => openProjectPage(project.id, 'enter-right'));
   tile.querySelector('.folder-more').addEventListener('click', () => projectMenu(project));
+  tile.addEventListener('contextmenu', (e) => { if (!desktop()) return; e.preventDefault(); projectMenu(project); });
   onLongPress(tile.querySelector('.folder-open'), () => rearrangeProjects(project.parentId));
   return tile;
 }
@@ -658,6 +661,8 @@ function renderLibrary() {
   }
 
   $('welcome').hidden = tracks.length > 0 || projects.length > 0;
+  const tops = topProjects(false).length;
+  $('libCount').textContent = `${tops} ${tops === 1 ? 'project' : 'projects'} · ${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}`;
 }
 
 function renderProject() {
@@ -674,6 +679,11 @@ function renderProject() {
   $('projectCount').textContent = countLabel(openProjectId);
   $('projectPlay').hidden = playableIn(openProjectId).length === 0;
   $('projectEmpty').hidden = list.length > 0 || folders.length > 0;
+  $('projectEmpty').textContent = desktop()
+    ? 'No songs yet. Drag audio files here, click Add songs, or press R to record an idea into this project.'
+    : 'No songs yet. Tap Add songs, record an idea into this project, or add a folder from the ••• menu.';
+  renderDeskHead(project, list);
+  $('songsTableHead').hidden = list.length === 0;
   const parent = parentOf(project);
   $('backLabel').textContent = parent ? parent.name : 'Projects';
   $('backBtn').setAttribute('aria-label', `Back to ${parent ? parent.name : 'projects'}`);
@@ -690,32 +700,67 @@ function renderProject() {
   for (const track of list) ol.append(songRow(track, list));
 }
 
-function songRow(track, list) {
+// where: show the song's project in the last column (search results on a computer).
+function songRow(track, list, where) {
   const isCurrent = track.id === nowId;
   const playing = isCurrent && !audio.paused;
   const li = document.createElement('li');
   li.className = 'song' + (isCurrent ? ' is-current' : '');
+  li.dataset.id = track.id;
   li.innerHTML = `
+    <span class="song-num desk-only" aria-hidden="true">${list.indexOf(track) + 1}</span>
     <button class="song-play round" type="button" aria-label="${playing ? 'Pause' : 'Play'}">${playing ? ICON.pause : ICON.play}</button>
     <button class="song-info" type="button"><span class="song-name"></span><span class="song-meta"></span></button>
+    <span class="song-ver desk-only"></span>
+    <span class="song-bpm desk-only"></span>
+    <span class="song-key desk-only"></span>
     <span class="song-time">${formatTime(track.duration)}</span>
+    <span class="song-added desk-only"></span>
     <button class="song-more" type="button">${ICON.more}</button>`;
   li.querySelector('.song-name').textContent = track.name;
   li.querySelector('.song-meta').textContent = `Added ${formatDate(track.addedAt)}`;
+  li.querySelector('.song-added').textContent = where ? pathNames(projectOf(track.projectId)).join(' / ') : formatDate(track.addedAt);
+  fillSongCells(li, track);
   li.querySelector('.song-more').setAttribute('aria-label', `Options for ${track.name}`);
+  const ids = list.map((t) => t.id);
 
   li.querySelector('.song-play').addEventListener('click', () => {
     if (isCurrent) togglePlay();
-    else playTrack(track.id, list.map((t) => t.id));
+    else playTrack(track.id, ids);
   });
-  li.querySelector('.song-info').addEventListener('click', () => {
-    if (!isCurrent) playTrack(track.id, list.map((t) => t.id));
+  const open = () => {
+    if (desktop()) { // on a computer the player bar is always showing: a click just plays (or pauses) it
+      if (isCurrent) togglePlay(); else playTrack(track.id, ids);
+      return;
+    }
+    if (!isCurrent) playTrack(track.id, ids);
     renderPlayer();
     show('player', 'enter-up');
-  });
+  };
+  li.querySelector('.song-info').addEventListener('click', open);
+  // On a computer the whole row can be clicked, and right-click opens the song's menu.
+  li.addEventListener('click', (e) => { if (desktop() && !e.target.closest('button')) open(); });
+  li.addEventListener('contextmenu', (e) => { if (!desktop()) return; e.preventDefault(); songMenu(track); });
   li.querySelector('.song-more').addEventListener('click', () => songMenu(track));
   onLongPress(li.querySelector('.song-info'), () => rearrangeSongs(track.projectId || null));
   return li;
+}
+
+// Version, BPM and key columns of a song's row (computer).
+function fillSongCells(li, track) {
+  const f = songFacts(track);
+  const set = (selector, value, waiting) => {
+    const el = li.querySelector(selector);
+    el.textContent = value || (waiting ? '…' : '—');
+    el.classList.toggle('none', !value);
+  };
+  set('.song-ver', f.version, false);
+  set('.song-bpm', f.bpm != null ? String(f.bpm) : '', f.listening);
+  set('.song-key', f.key, f.listening);
+}
+function updateSongCells(track) {
+  if (!track) return;
+  document.querySelectorAll('.song').forEach((li) => { if (li.dataset.id === track.id) fillSongCells(li, track); });
 }
 
 function renderMini() {
@@ -734,8 +779,10 @@ $('miniPlay').addEventListener('click', togglePlay);
 
 function refreshLists() {
   if (app.dataset.screen === 'project') renderProject();
+  else if (app.dataset.screen === 'search') renderSearch();
   else renderLibrary();
   renderMini();
+  renderSide();
 }
 
 // ===================================================================
@@ -878,9 +925,7 @@ async function newProject(parentId) {
   if (inside && inside.id) project.parentId = inside.id;
   projects.push(project);
   await save();
-  openProjectId = project.id;
-  renderProject();
-  show('project', 'enter-right');
+  openProjectPage(project.id, 'enter-right');
 }
 
 function projectMenu(project) {
@@ -1131,6 +1176,17 @@ function renderFacts(track) {
   set('pVersion', f.version, 'Version');
   set('pBpm', f.bpm != null ? String(f.bpm) : '', 'BPM');
   set('pKey', f.key, 'Key');
+  // The same three on the computer's player bar ("Mix 04", "92 BPM", "F minor").
+  const pill = (id, value, waiting, label, unit) => {
+    const el = $(id);
+    el.textContent = value ? (unit ? `${value} ${unit}` : value) : (waiting ? `${label} …` : label);
+    el.classList.toggle('empty', !value);
+    el.setAttribute('aria-label', `${label}: ${value || (waiting ? 'listening' : 'not set')}. Change`);
+  };
+  pill('barVersion', f.version, false, 'Version');
+  pill('barBpm', f.bpm != null ? String(f.bpm) : '', f.listening, 'BPM', 'BPM');
+  pill('barKey', f.key, f.listening, 'Key');
+  updateSongCells(track);
 }
 
 // "fm", "F min", "Bb", "c# major"... → "F minor", "Bb major", "C# major"
@@ -1337,6 +1393,7 @@ async function runFacts() {
       still.facts = { ...facts, v: FACTS_VERSION };
       await save();
       if (id === nowId) renderFacts(still);
+      updateSongCells(still);
     }
   }
   factsBusy = false;
@@ -1488,6 +1545,13 @@ function renderModes() {
   const sh = $('shuffleBtn');
   sh.setAttribute('aria-pressed', String(shuffleOn));
   sh.setAttribute('aria-label', shuffleOn ? 'Shuffle: on' : 'Shuffle: off');
+  // the player bar's copies (computer)
+  const br = $('barRepeat');
+  br.dataset.mode = repeatMode;
+  br.setAttribute('aria-label', r.getAttribute('aria-label'));
+  br.setAttribute('aria-pressed', r.getAttribute('aria-pressed'));
+  $('barShuffle').setAttribute('aria-pressed', String(shuffleOn));
+  $('barShuffle').setAttribute('aria-label', sh.getAttribute('aria-label'));
 }
 
 function previous() {
@@ -1524,6 +1588,7 @@ function renderPlayer() {
   renderPlayerArt(track);
   renderMarks(track);
   updateClock();
+  renderBar(track);
 }
 
 // Marks you tapped while recording, shown on the progress bar.
@@ -1534,15 +1599,17 @@ function renderMarks(track) {
   const key = `${track ? track.id : ''}|${list.join(',')}|${Math.round(total)}`;
   if (key === marksKey) return;
   marksKey = key;
-  const box = $('seekMarks');
-  box.innerHTML = '';
+  const boxes = [$('seekMarks'), $('barMarks')]; // the player's bar, and the computer's player bar
+  boxes.forEach((box) => { box.innerHTML = ''; });
   if (!total) { marksKey = ''; return; }
   for (const m of list) {
     if (m > total) continue;
-    const el = document.createElement('span');
-    el.className = 'seek-mark';
-    el.style.left = `${(m / total) * 100}%`;
-    box.append(el);
+    for (const box of boxes) {
+      const el = document.createElement('span');
+      el.className = 'seek-mark';
+      el.style.left = `${(m / total) * 100}%`;
+      box.append(el);
+    }
   }
 }
 
@@ -1562,6 +1629,8 @@ function updateClock() {
   const now = Math.min(songPos(), total || Infinity);
   $('pNow').textContent = formatTime(now);
   $('pTotal').textContent = formatTime(total);
+  $('barNow').textContent = formatTime(now);
+  $('barTotal').textContent = formatTime(total);
   drawProgress();
 }
 
@@ -1570,10 +1639,11 @@ function drawProgress() {
   const total = songLength();
   const now = Math.min(songPos(), total || Infinity);
   const p = total ? Math.max(0, Math.min(1, now / total)) : 0;
-  $('seekFill').style.width = (p * 100).toFixed(2) + '%';
-  const seek = $('seek');
-  seek.setAttribute('aria-valuenow', String(Math.round(p * 100)));
-  seek.setAttribute('aria-valuetext', `${formatTime(now)} of ${formatTime(total)}`);
+  for (const [fill, seek] of [[$('seekFill'), $('seek')], [$('barFill'), $('barSeek')]]) {
+    fill.style.width = (p * 100).toFixed(2) + '%';
+    seek.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+    seek.setAttribute('aria-valuetext', `${formatTime(now)} of ${formatTime(total)}`);
+  }
 }
 
 function applySpeed() {
@@ -1596,6 +1666,8 @@ function applySpeed() {
   $('speedOut').textContent = label;
   $('speedKnob').style.transform = `rotate(${(speed - 1) * 270}deg)`;
   $('speedKnob').setAttribute('aria-valuetext', label);
+  $('barSpeed').textContent = label;
+  $('barSpeed').setAttribute('aria-label', `Speed ${label}${tapeMode ? ', tape' : ''}. Open speed and scrub`);
 
   // In tape mode the Tape button also shows how many piano keys higher or lower it sounds.
   let tapeText = 'Tape';
@@ -1762,12 +1834,21 @@ function refreshSongRows() {
     const scroll = $('projectScroll').scrollTop;
     renderProject();
     $('projectScroll').scrollTop = scroll;
+  } else if (app.dataset.screen === 'search') {
+    const scroll = $('searchScroll').scrollTop;
+    renderSearch();
+    $('searchScroll').scrollTop = scroll;
   }
 }
 
+// Space plays and pauses (not while you type, or when you've tabbed to a button: then Space presses it).
 document.addEventListener('keydown', (e) => {
-  const tag = document.activeElement && document.activeElement.tagName;
-  if (e.code === 'Space' && !['INPUT', 'BUTTON', 'TEXTAREA'].includes(tag)) { e.preventDefault(); togglePlay(); }
+  if (e.code !== 'Space' || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  const el = document.activeElement;
+  if (typingIn(el) || panelOpen()) return;
+  if (tabbing && el && el.tagName === 'BUTTON') return;
+  e.preventDefault();
+  togglePlay();
 });
 
 // ===================================================================
@@ -1781,7 +1862,7 @@ function startProgressLoop() {
   if (progressLoop) return;
   const frame = () => {
     if (audio.paused && !scrubbing) { progressLoop = null; drawProgress(); return; }
-    if (app.dataset.screen === 'player') drawProgress();
+    if (app.dataset.screen === 'player' || desktop()) drawProgress(); // the computer's player bar is always showing
     progressLoop = requestAnimationFrame(frame);
   };
   progressLoop = requestAnimationFrame(frame);
@@ -1794,35 +1875,39 @@ function seekTo(seconds) {
   updateClock();
 }
 
-// Tap or drag along the bar to jump around the song.
-const seekBar = $('seek');
-let seekDragging = false;
-function seekFromPointer(e, snap) {
-  const box = seekBar.getBoundingClientRect();
-  const p = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
-  const total = songLength();
-  let t = p * total;
-  // a tap right next to a mark jumps exactly to it
-  const track = trackById(nowId);
-  if (snap && track && track.marks && total) {
-    for (const m of track.marks) if (Math.abs((m / total) * box.width - (e.clientX - box.left)) < 14) { t = m; break; }
-  }
-  seekTo(t);
+// Tap or drag along the bar to jump around the song. (The player has one;
+// on a computer, so does the player bar.)
+function wireSeek(bar) {
+  let dragging = false;
+  const fromPointer = (e, snap) => {
+    const box = bar.getBoundingClientRect();
+    const p = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+    const total = songLength();
+    let t = p * total;
+    // a tap right next to a mark jumps exactly to it
+    const track = trackById(nowId);
+    if (snap && track && track.marks && total) {
+      for (const m of track.marks) if (Math.abs((m / total) * box.width - (e.clientX - box.left)) < 14) { t = m; break; }
+    }
+    seekTo(t);
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    if (!nowId) return;
+    bar.setPointerCapture(e.pointerId);
+    dragging = true; scrubbing = true;
+    fromPointer(e, true);
+  });
+  bar.addEventListener('pointermove', (e) => { if (dragging) fromPointer(e); });
+  const end = () => { if (!dragging) return; dragging = false; scrubbing = false; setPosition(); };
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', end);
+  bar.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') { seekTo(songPos() + 5); e.preventDefault(); }
+    if (e.key === 'ArrowLeft') { seekTo(songPos() - 5); e.preventDefault(); }
+  });
 }
-seekBar.addEventListener('pointerdown', (e) => {
-  if (!nowId) return;
-  seekBar.setPointerCapture(e.pointerId);
-  seekDragging = true; scrubbing = true;
-  seekFromPointer(e, true);
-});
-seekBar.addEventListener('pointermove', (e) => { if (seekDragging) seekFromPointer(e); });
-const endSeek = () => { if (!seekDragging) return; seekDragging = false; scrubbing = false; setPosition(); };
-seekBar.addEventListener('pointerup', endSeek);
-seekBar.addEventListener('pointercancel', endSeek);
-seekBar.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowRight') { seekTo(songPos() + 5); e.preventDefault(); }
-  if (e.key === 'ArrowLeft') { seekTo(songPos() - 5); e.preventDefault(); }
-});
+wireSeek($('seek'));
+wireSeek($('barSeek'));
 
 // The Tools pill opens into the speed knob and scrub wheel.
 $('toolsToggle').addEventListener('click', () => {
@@ -2083,6 +2168,12 @@ function renderRecorder() {
   $('pauseBtn').setAttribute('aria-label', paused ? 'Carry on recording' : 'Pause');
   $('pauseLabel').textContent = paused ? 'Resume' : 'Pause';
   $('markBtn').disabled = !on || paused;
+  // the sidebar's Record button (computer)
+  const side = $('sideRecord');
+  side.classList.toggle('is-recording', on);
+  side.classList.toggle('is-paused', paused);
+  $('sideRecordText').textContent = on ? 'Stop & save' : 'Record idea';
+  side.setAttribute('aria-label', on ? 'Stop and save the recording' : 'Record an idea');
 }
 
 async function startRecording() {
@@ -2451,7 +2542,7 @@ function openAppearance() {
   openSheet('Appearance', [
     { label: 'Light', checked: choice === 'light', run: () => setTheme('light') },
     { label: 'Dark', checked: choice === 'dark', run: () => setTheme('dark') },
-    { label: 'Match my phone', checked: choice === 'auto', run: () => setTheme('auto') },
+    { label: desktop() ? 'Match my computer' : 'Match my phone', checked: choice === 'auto', run: () => setTheme('auto') },
   ]);
 }
 if (systemDark && systemDark.addEventListener) {
@@ -2533,6 +2624,7 @@ function setSyncStatus(text) {
   syncStatus.text = text;
   const line = document.querySelector('.acct-status');
   if (line) line.textContent = text;
+  renderSideAccount();
 }
 
 // Combine this phone's library with your account's. For anything changed on both,
@@ -2658,6 +2750,7 @@ function openAccount() {
 }
 
 function renderAccountPanel() {
+  renderSideAccount();
   const panel = document.getElementById('accountPanel');
   if (!panel) return;
   const me = Cloud.user();
@@ -2733,6 +2826,8 @@ function setUpAccount() {
   const button = $('accountBtn');
   button.hidden = !Cloud.enabled();
   button.addEventListener('click', openAccount);
+  $('sideAccount').addEventListener('click', openAccount);
+  renderSideAccount();
   if (Cloud.enabled() && Cloud.user()) sync();
   // Coming back to ToyBox: pick up changes made on your other devices.
   document.addEventListener('visibilitychange', () => {
@@ -2907,6 +3002,386 @@ onSwipe(screens.player, {
 });
 
 // ===================================================================
+// 14. On a computer
+// A window 1024 px or wider gets a sidebar with your projects, the open
+// project in the middle (its songs in a table), and a player bar along the
+// bottom. Drag audio files onto the window to add them. Keys:
+//   Space  play / pause          R      record (again to stop and save)
+//   ← →    5 seconds back / on   ⌘F     search          Esc  close
+// ===================================================================
+const ICON_FOLDER = '<svg class="side-folder" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4.2l2 2H19a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>';
+const ICON_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5l5.5 5.5-5.5 5.5"/></svg>';
+const sideExpanded = new Set(); // projects whose folders show in the sidebar
+
+// Open a project (or a folder) in the middle, and unfold the sidebar down to it.
+function openProjectPage(id, motion) {
+  openProjectId = id || null;
+  for (let p = projectOf(id); p && p.id; p = parentOf(p)) sideExpanded.add(p.id);
+  $('searchInput').value = '';
+  renderProject();
+  show('project', motion);
+}
+
+function goHome() {
+  $('searchInput').value = '';
+  renderLibrary();
+  show('library');
+}
+
+// ---------- The sidebar ----------
+function sideRows() {
+  const rows = [];
+  const add = (p, depth) => {
+    const kids = Boolean(p.id) && foldersIn(p.id).length > 0;
+    rows.push({ project: p, depth, kids });
+    if (kids && sideExpanded.has(p.id)) for (const f of foldersIn(p.id)) add(f, depth + 1);
+  };
+  const looseOpen = app.dataset.screen === 'project' && openProjectId === null;
+  for (const p of topProjects(true)) {
+    if (!p.id && !songsIn(null).length && !looseOpen) continue; // an empty Loose ideas stays out of the way
+    add(p, 0);
+  }
+  return rows;
+}
+
+function renderSide() {
+  if (!desktop()) return;
+  const here = app.dataset.screen === 'project' ? keyOf(projectOf(openProjectId)) : null;
+  const ul = $('sideTree');
+  ul.innerHTML = '';
+  for (const { project: p, depth, kids } of sideRows()) {
+    const key = keyOf(p);
+    const open = kids && sideExpanded.has(p.id);
+    const li = document.createElement('li');
+    li.className = 'side-row' + (key === here ? ' is-open' : '');
+    li.dataset.key = key;
+    li.style.setProperty('--depth', depth);
+    li.innerHTML = `
+      ${kids ? `<button class="side-twist" type="button" aria-expanded="${open}">${ICON_CHEV}</button>` : '<span class="side-twist" aria-hidden="true"></span>'}
+      <button class="side-item" type="button">${depth ? ICON_FOLDER : '<img class="side-thumb" alt="">'}<span class="side-name"></span><span class="side-count"></span></button>`;
+    li.querySelector('.side-name').textContent = p.name;
+    const songs = p.id ? songsDeep(p.id).length : songsIn(null).length;
+    li.querySelector('.side-count').textContent = songs ? String(songs) : '';
+    const item = li.querySelector('.side-item');
+    item.setAttribute('aria-label', `${pathNames(p).join(' / ')}, ${countLabel(p.id)}`);
+    if (key === here) item.setAttribute('aria-current', 'page');
+    if (!depth) coverUrl(p).then((url) => { const img = li.querySelector('.side-thumb'); if (img) img.src = url; });
+    item.addEventListener('click', () => openProjectPage(p.id));
+    item.addEventListener('contextmenu', (e) => { e.preventDefault(); projectMenu(p); });
+    if (kids) {
+      const twist = li.querySelector('.side-twist');
+      twist.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} the folders in ${p.name}`);
+      twist.addEventListener('click', () => {
+        if (open) sideExpanded.delete(p.id); else sideExpanded.add(p.id);
+        renderSide();
+        const again = [...$('sideTree').children].find((row) => row.dataset.key === key);
+        if (again) again.querySelector('.side-twist').focus({ preventScroll: true });
+      });
+    }
+    ul.append(li);
+  }
+  if (app.dataset.screen === 'library') $('sideAll').setAttribute('aria-current', 'page');
+  else $('sideAll').removeAttribute('aria-current');
+}
+
+function renderSideAccount() {
+  const button = $('sideAccount');
+  button.hidden = !Cloud.enabled();
+  if (button.hidden) return;
+  const me = Cloud.user();
+  let sub = 'Sign in to sync';
+  if (me) {
+    const text = syncStatus.text || '';
+    if (/^(Syncing|Uploading)/.test(text)) sub = text;
+    else if (syncStatus.error) sub = 'Couldn’t sync. Click to see why.';
+    else if (syncStatus.lastAt) sub = `Synced ${new Date(syncStatus.lastAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+    else sub = 'Signed in';
+  }
+  $('sideAcctName').textContent = me ? me.email : 'Account';
+  $('sideAcctSub').textContent = sub;
+  button.setAttribute('aria-label', me ? `Your account, ${me.email}. ${sub}` : 'Account: sign in to sync your songs');
+}
+
+// Record into the project you're looking at (or Loose ideas). Again to stop and save.
+function recordIdea() {
+  if (recorder) { stopRecording(); return; }
+  if (app.dataset.screen === 'project') recordTargetId = openProjectId;
+  renderRecordTarget();
+  show('record');
+  startRecording();
+}
+
+function shuffleHere() {
+  const list = playableIn(openProjectId);
+  if (!list.length) { toast('No songs to shuffle yet'); return; }
+  const ids = list.map((t) => t.id);
+  setShuffle(true);
+  playTrack(ids[Math.floor(Math.random() * ids.length)], ids);
+  toast(`Shuffling ${projectOf(openProjectId).name}`);
+}
+
+$('sideBrand').addEventListener('click', goHome);
+$('sideAll').addEventListener('click', goHome);
+$('sideRecord').addEventListener('click', recordIdea);
+$('sideNew').addEventListener('click', () => newProject(null));
+$('sideTheme').addEventListener('click', openAppearance);
+$('libNew').addEventListener('click', () => newProject(null));
+$('libImport').addEventListener('click', () => pickSongs(null));
+
+// ---------- The project's header ----------
+function renderDeskHead(project, list) {
+  $('deskName').textContent = project.name;
+  const parent = parentOf(project);
+  $('deskKicker').hidden = Boolean(parent);
+  $('deskUp').hidden = !parent;
+  if (parent) {
+    $('deskUpText').textContent = parent.name;
+    $('deskUp').setAttribute('aria-label', `Back to ${parent.name}`);
+  }
+  const minutes = Math.round(list.reduce((sum, t) => sum + (t.duration || 0), 0) / 60);
+  $('deskCount').textContent = countLabel(project.id) + (minutes ? ` · ${minutes} min` : '');
+  const playable = playableIn(project.id).length > 0;
+  $('deskPlay').hidden = !playable;
+  $('deskShuffle').hidden = !playable;
+  const want = keyOf(project) + JSON.stringify(project.cover || {});
+  $('deskCover').dataset.for = want;
+  coverUrl(project).then((url) => { if ($('deskCover').dataset.for === want) $('deskCoverImg').src = url; });
+}
+$('deskCover').addEventListener('click', () => editMenu(projectOf(openProjectId)));
+$('deskUp').addEventListener('click', goUp);
+$('deskPlay').addEventListener('click', () => $('projectPlay').click());
+$('deskShuffle').addEventListener('click', shuffleHere);
+$('deskAdd').addEventListener('click', () => pickSongs(openProjectId));
+$('deskMore').addEventListener('click', () => projectMenu(projectOf(openProjectId)));
+
+// ---------- Search ----------
+// Songs by name, version or key (or an exact BPM), and projects by name.
+let searchBefore = 'library';
+function searchMatches() {
+  const q = $('searchInput').value.trim().toLowerCase();
+  const has = (text) => String(text || '').toLowerCase().includes(q);
+  const bpm = /^\d{2,3}$/.test(q) ? Number(q) : null;
+  const found = orderedProjects(true).filter((p) => (p.id || songsIn(null).length) && has(p.name));
+  const songs = tracks
+    .filter((t) => {
+      const f = songFacts(t);
+      return has(t.name) || has(f.version) || has(f.key) || (bpm != null && f.bpm === bpm);
+    })
+    .sort((a, b) => b.addedAt - a.addedAt);
+  return { found, songs };
+}
+
+function renderSearch() {
+  const text = $('searchInput').value.trim();
+  const { found, songs } = searchMatches();
+  $('searchTitle').textContent = `“${text}”`;
+  const parts = [];
+  if (found.length) parts.push(`${found.length} ${found.length === 1 ? 'project' : 'projects'}`);
+  if (songs.length) parts.push(`${songs.length} ${songs.length === 1 ? 'song' : 'songs'}`);
+  $('searchCount').textContent = parts.join(' · ');
+  const grid = $('searchProjects');
+  grid.innerHTML = '';
+  for (const p of found) grid.append(folderTile(p));
+  $('searchProjectsHead').hidden = grid.hidden = found.length === 0;
+  const ol = $('searchSongs');
+  ol.innerHTML = '';
+  for (const t of songs) ol.append(songRow(t, songs, true));
+  $('searchSongsHead').hidden = $('searchTableHead').hidden = ol.hidden = songs.length === 0;
+  $('searchEmpty').hidden = Boolean(found.length || songs.length);
+}
+
+function leaveSearch() {
+  if (app.dataset.screen !== 'search') return;
+  if (searchBefore === 'project') renderProject();
+  else if (searchBefore === 'library') renderLibrary();
+  show(searchBefore);
+}
+
+$('searchInput').addEventListener('input', () => {
+  if (!$('searchInput').value.trim()) { leaveSearch(); return; }
+  if (app.dataset.screen !== 'search') {
+    const from = app.dataset.screen;
+    searchBefore = ['library', 'project', 'record'].includes(from) ? from : 'library';
+  }
+  renderSearch();
+  if (app.dataset.screen !== 'search') show('search');
+});
+$('searchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    $('searchInput').value = '';
+    leaveSearch();
+    $('searchInput').blur();
+  }
+  if (e.key === 'Enter') { // play the first song that matches
+    const { songs } = searchMatches();
+    if (songs.length) playTrack(songs[0].id, songs.map((t) => t.id));
+  }
+});
+
+// ---------- The player bar ----------
+let barArtKey = null;
+function renderBar(track) {
+  const project = track ? projectOf(track.projectId) : null;
+  $('barTitle').textContent = track ? track.name : 'Nothing playing';
+  $('barSub').textContent = track ? pathNames(project).join(' / ') : 'Pick a song';
+  const playing = Boolean(track) && !audio.paused;
+  $('barPlay').innerHTML = playing ? ICON.pause : ICON.play;
+  $('barPlay').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  $('pbar').classList.toggle('is-empty', !track);
+  $('barOpen').setAttribute('aria-label', track ? `Open the player: ${track.name}` : 'Open the player');
+  const key = project ? keyOf(project) + JSON.stringify(project.cover || {}) : '';
+  if (key === barArtKey) return;
+  barArtKey = key;
+  if (!project) { $('barArt').removeAttribute('src'); return; }
+  coverUrl(project).then((url) => { if (barArtKey === key) $('barArt').src = url; });
+}
+function openBigPlayer() {
+  renderPlayer();
+  show('player', 'enter-up');
+}
+$('barOpen').addEventListener('click', openBigPlayer);
+$('barPlay').addEventListener('click', togglePlay);
+$('barPrev').addEventListener('click', previous);
+$('barNext').addEventListener('click', () => skip(1));
+$('barRepeat').addEventListener('click', () => $('repeatBtn').click());
+$('barShuffle').addEventListener('click', () => $('shuffleBtn').click());
+$('barVersion').addEventListener('click', editVersion);
+$('barBpm').addEventListener('click', editBpm);
+$('barKey').addEventListener('click', editKey);
+// Speed: opens the player with its Tools (speed knob and scrub wheel) unfolded.
+$('barSpeed').addEventListener('click', () => {
+  if (!nowId) { toast('Pick a song first'); return; }
+  openBigPlayer();
+  if (!$('playerTools').classList.contains('open')) $('toolsToggle').click();
+});
+
+// ---------- Drag audio files onto the window ----------
+// Dropped on a project in the sidebar: they go there. Anywhere else: into the
+// project you're looking at (or Loose ideas).
+let dropDepth = 0;
+let dropRow = null;
+const carriesFiles = (e) => Boolean(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
+function dropTargetAt(el) {
+  const row = el && el.closest ? el.closest('.side-row') : null;
+  if (row) return row.dataset.key === 'loose' ? null : row.dataset.key;
+  return app.dataset.screen === 'project' ? openProjectId : null;
+}
+function markDropRow(el) {
+  const row = el && el.closest ? el.closest('.side-row') : null;
+  if (row === dropRow) return;
+  if (dropRow) dropRow.classList.remove('drop-over');
+  dropRow = row;
+  if (row) row.classList.add('drop-over');
+}
+function endDrop() {
+  dropDepth = 0;
+  $('dropZone').hidden = true;
+  markDropRow(null);
+}
+window.addEventListener('dragenter', (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  dropDepth++;
+  $('dropZone').hidden = false;
+});
+window.addEventListener('dragover', (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  markDropRow(e.target);
+  $('dropText').textContent = `Drop to add to ${projectOf(dropTargetAt(e.target)).name}`;
+});
+window.addEventListener('dragleave', (e) => {
+  if (!carriesFiles(e)) return;
+  dropDepth = Math.max(0, dropDepth - 1);
+  if (!dropDepth) endDrop();
+});
+window.addEventListener('drop', (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  const target = dropTargetAt(e.target);
+  endDrop();
+  if (e.dataTransfer.files && e.dataTransfer.files.length) addSongs(e.dataTransfer.files, target);
+});
+
+// ---------- Keys ----------
+let tabbing = false; // moving around with Tab (then Space presses buttons, as usual)
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') tabbing = true; }, true);
+document.addEventListener('pointerdown', () => { tabbing = false; }, true);
+function typingIn(el) {
+  return Boolean(el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable));
+}
+function panelOpen() {
+  return !$('sheet').hidden || Boolean(document.querySelector('#factSheet, .rearrange'));
+}
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || !desktop()) return;
+  const el = document.activeElement;
+  const mod = e.metaKey || e.ctrlKey;
+  if (e.key === 'Escape') {
+    if (!$('sheet').hidden) { closeSheet(); return; }
+    if (document.getElementById('factSheet')) { closeFactSheet(); return; }
+    const account = document.getElementById('accountPanel');
+    if (account) { account.remove(); return; }
+    if (app.dataset.screen === 'player') { closePlayer(); return; }
+    return;
+  }
+  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    if (app.dataset.screen === 'player') closePlayer();
+    $('searchInput').focus();
+    $('searchInput').select();
+    return;
+  }
+  if (mod || e.altKey || typingIn(el) || panelOpen()) return;
+  if (e.key === 'r' || e.key === 'R') {
+    e.preventDefault();
+    if (!e.repeat) recordIdea();
+    return;
+  }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && nowId) {
+    e.preventDefault();
+    seekTo(songPos() + (e.key === 'ArrowRight' ? 5 : -5));
+    setPosition();
+  }
+});
+
+// ---------- Keeping ToyBox in the Dock ----------
+// Safari on a Mac: File › Add to Dock. Chrome or Edge: the install button in the address bar.
+function setUpDeskTip() {
+  const ua = navigator.userAgent;
+  const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const iPad = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const chromium = /Chrome\/|Chromium\/|Edg\//.test(ua) && !/Mobile/.test(ua);
+  const safariMac = /Macintosh/.test(ua) && /Safari\//.test(ua) && !chromium && !iPad;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem('toybox-desk-tip-done') === '1'; } catch (e) { /* private browsing */ }
+  if (installed || dismissed || Store.isNative || !(safariMac || chromium)) return;
+  $('deskTipText').textContent = safariMac
+    ? 'In Safari’s menu bar, choose File › Add to Dock. Then sign in there to bring your songs along.'
+    : 'Click the install button at the right end of the address bar. Then sign in there to bring your songs along.';
+  $('deskTip').hidden = false;
+  $('deskTipDone').addEventListener('click', () => {
+    $('deskTip').hidden = true;
+    try { localStorage.setItem('toybox-desk-tip-done', '1'); } catch (e) { /* fine */ }
+  });
+}
+
+// Resizing the window across 1024 px swaps between the phone and computer layouts.
+function onLayoutChange() {
+  closeTools(true);
+  if (!desktop() && app.dataset.screen === 'search') { $('searchInput').value = ''; renderLibrary(); show('library'); }
+  refreshLists();
+  renderPlayer();
+  if (app.dataset.screen === 'record') { sizeWave(); drawWave(); }
+}
+if (wideWindow) {
+  if (wideWindow.addEventListener) wideWindow.addEventListener('change', onLayoutChange);
+  else if (wideWindow.addListener) wideWindow.addListener(onLayoutChange);
+}
+
+// ===================================================================
 // 13. Start
 // ===================================================================
 async function start() {
@@ -2929,6 +3404,7 @@ async function start() {
   const splash = plugin('SplashScreen');
   if (splash) splash.hide().catch(() => {});
   setUpInstalling();
+  setUpDeskTip();
   setUpAccount();
   // Quietly re-listen to songs analysed by an older version of ToyBox (one at a time).
   setTimeout(() => tracks.forEach((t) => wantFacts(t.id)), 5000);

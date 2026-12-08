@@ -6,7 +6,7 @@
   (Your songs aren't here: they're saved separately and never leave your phone.)
 */
 
-const CACHE = 'toybox-v25';
+const CACHE = 'toybox-v26';
 const FILES = [
   './',
   './index.html',
